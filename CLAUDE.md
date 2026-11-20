@@ -1,0 +1,26 @@
+# CLAUDE.md
+
+yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-dlp and proxies them (audio, 360p progressive, 720p muxed by ffmpeg). Used by Reel and Tunebox. See README.md for the API. Ported from Tunebox's `Resolver`, `MediaClient` and `TtlCache`; keep their proven behaviour.
+
+## Commands
+
+- `dotnet build`, `dotnet test` (repo root).
+- Run: `dotnet run --project src/YtResolver` (env `YTR_YTDLP`, `YTR_FFMPEG`, `YTR_PORT`, `YTR_TOKEN`).
+- AOT check: `dotnet publish src/YtResolver -c Release -r win-x64 -o publish` (`publish/` is gitignored; `TreatWarningsAsErrors` fails the build on any trim or AOT warning).
+- Docker: `docker build -f docker/Dockerfile -t yt-resolver:local .`; compose in `docker/compose.yaml`.
+- Local tools (yt-dlp.exe etc.) go in the gitignored `.tools/`.
+
+## Rules
+
+- Native AOT: JSON output is source-generated (`ResolverJson` in `Models.cs`; add every new response type there). Parse yt-dlp output with `JsonDocument`, never reflection. No `Activator`, no dynamic loading.
+- Pure logic (format selection, host check, expire parsing, search parsing, Range parsing) lives in `Formats.cs` and `MediaClient.ParseRange` so tests need no network or yt-dlp. Add a test for every change there.
+- Keep: max 4 concurrent yt-dlp runs, 40 s timeout, cache until googlevideo `expire` minus 10 min (`Resolver.Ttl`), only `*.googlevideo.com` https hosts, TV-client exclusion default with plain-defaults retry after a refusal (`Resolver.Forget`), proxied chunks at most 4 MB, one re-resolve on 403/404/410.
+- Config comes from `YTR_*` environment variables only (`Options.cs`). Document new ones in README.md and `docker/compose.yaml`.
+- Never log the token. `/health` is the only route without the token check.
+- Shell scripts keep LF endings (`.gitattributes`).
+
+## YouTube notes (verified 2026-11-20)
+
+- Format 18 (360p progressive mp4) is not offered when the TV clients are excluded; the Low variant adds the `mweb` client (`Resolver.Args`). The `android_vr` client offers it but its URLs answer 403.
+- 720p: `bv*[vcodec^=avc1][height<=720][ext=mp4]+ba[ext=m4a]` with `--print urls` gives the video URL then the audio URL; ffmpeg copies both into a fragmented mp4 on stdout (`Muxer`). If ffmpeg outputs nothing the route re-resolves once, then falls back to the low stream.
+- `--flat-playlist` search results sometimes lack `channel`; the field is then an empty string.
