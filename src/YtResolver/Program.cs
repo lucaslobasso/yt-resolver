@@ -1,0 +1,127 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using YtResolver;
+
+var builder = WebApplication.CreateSlimBuilder(args);
+var opts = Options.From(builder.Configuration);
+
+// "*" listens on IPv6 and IPv4 together (IPv4 only where IPv6 is off, e.g. some containers).
+builder.WebHost.UseUrls($"http://*:{opts.Port}");
+builder.Logging.SetMinimumLevel(LogLevel.Warning);
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, ResolverJson.Default));
+builder.Services.AddCors();
+builder.Services.AddSingleton(opts);
+builder.Services.AddSingleton<IResolver>(new Resolver(opts));
+builder.Services.AddSingleton(new Muxer(opts));
+builder.Services.AddSingleton(new MediaClient(new HttpClient(new SocketsHttpHandler
+{
+    AutomaticDecompression = DecompressionMethods.None,
+    PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+    ConnectTimeout = TimeSpan.FromSeconds(10),
+})
+{ Timeout = Timeout.InfiniteTimeSpan }));
+
+var app = builder.Build();
+
+Console.WriteLine($"yt-resolver {Options.Version} on port {opts.Port}{(opts.Token is null ? "" : " (token required)")}");
+// Checked in the background: a cold yt-dlp start can take seconds, and the service should answer at once.
+string? ytdlpVersion = null;
+_ = Resolver.Version(opts.YtDlp).ContinueWith(t =>
+{
+    ytdlpVersion = t.Result;
+    Console.WriteLine(ytdlpVersion is null
+        ? $"  WARNING: yt-dlp not found (\"{opts.YtDlp}\"). Install yt-dlp or set YTR_YTDLP."
+        : $"  yt-dlp {ytdlpVersion}");
+}, TaskScheduler.Default);
+
+// The TV apps run from file:// and the Windows app from a local origin, so any origin may call.
+app.UseCors(p => p.AllowAnyOrigin().WithMethods("GET", "HEAD", "OPTIONS").WithHeaders("Range", "X-Resolver-Token")
+    .WithExposedHeaders("Content-Range", "Content-Length", "Accept-Ranges"));
+
+if (opts.Token is { } token)
+{
+    var expected = Encoding.UTF8.GetBytes(token);
+    app.Use(async (ctx, next) =>
+    {
+        if (ctx.Request.Path == "/health" || HttpMethods.IsOptions(ctx.Request.Method)) { await next(); return; }
+        var given = Encoding.UTF8.GetBytes(ctx.Request.Headers["X-Resolver-Token"].ToString());
+        if (CryptographicOperations.FixedTimeEquals(given, expected)) { await next(); return; }
+        await Err(401, "missing or wrong X-Resolver-Token").ExecuteAsync(ctx);
+    });
+}
+
+static IResult Err(int status, string why) => Results.Json(new ErrorResponse(why), ResolverJson.Default.ErrorResponse, statusCode: status);
+
+// Every handler goes through here, so a YouTube hiccup becomes a clean 502, never a crash page.
+static async Task<IResult> Guard(Func<Task<IResult>> f)
+{
+    try { return await f(); }
+    catch (ResolveException e) { return Err(502, e.Message); }
+}
+
+app.MapGet("/health", () => Results.Text("ok"));
+
+app.MapGet("/info", () => Results.Json(new InfoResponse("yt-resolver", Options.Version, ytdlpVersion), ResolverJson.Default.InfoResponse));
+
+app.MapGet("/resolve/{id}", (IResolver r, string id, string? kind, string? q) => Guard(async () =>
+{
+    if (!Formats.IsVideoId(id)) return Err(400, "invalid id");
+    var variant = Formats.Select(kind ?? "audio", q);
+    if (variant is null) return Err(400, "kind must be audio or video, q must be low or 720");
+    // A single URL can only be a progressive stream, so video resolves to the low (format 18) one.
+    var src = await r.Resolve(id, variant == Variant.Hd ? Variant.Low : variant.Value);
+    return Results.Json(new ResolveResponse(src.Url, src.Ext, src.Expires), ResolverJson.Default.ResolveResponse);
+}));
+
+app.MapGet("/search", (IResolver r, string? q, int? limit) => Guard(async () =>
+{
+    q = q?.Trim();
+    if (string.IsNullOrEmpty(q) || q.Length > 200) return Err(400, "q must be 1-200 characters");
+    var n = limit ?? 5;
+    if (n is < 1 or > 20) return Err(400, "limit must be 1-20");
+    return Results.Json(await r.Search(q, n), ResolverJson.Default.SearchItemArray);
+}));
+
+app.MapMethods("/stream/{id}", ["GET", "HEAD"], async (HttpContext ctx, IResolver r, MediaClient media, Muxer mux, string id, string? kind, string? q) =>
+{
+    if (!Formats.IsVideoId(id)) { await Err(400, "invalid id").ExecuteAsync(ctx); return; }
+    var variant = Formats.Select(kind ?? "audio", q);
+    if (variant is null) { await Err(400, "kind must be audio or video, q must be low or 720").ExecuteAsync(ctx); return; }
+    try
+    {
+        if (variant == Variant.Hd)
+        {
+            if (HttpMethods.IsHead(ctx.Request.Method)) { ctx.Response.StatusCode = 200; ctx.Response.ContentType = "video/mp4"; return; }
+            if (await StreamHd(ctx, r, mux, id)) return;
+            Console.WriteLine($"720p unavailable for {id}, falling back to low");
+            variant = Variant.Low;
+        }
+        await media.Proxy(ctx, r, id, variant.Value);
+    }
+    catch (ResolveException e) when (!ctx.Response.HasStarted) { await Err(502, e.Message).ExecuteAsync(ctx); }
+    catch (HttpRequestException e) when (!ctx.Response.HasStarted) { await Err(502, "media host unreachable: " + e.Message).ExecuteAsync(ctx); }
+    catch (Exception) when (ctx.RequestAborted.IsCancellationRequested) { /* the player moved on */ }
+});
+
+// One re-resolve if ffmpeg got nothing (expired or refused URL). False: caller falls back to low.
+static async Task<bool> StreamHd(HttpContext ctx, IResolver r, Muxer mux, string id)
+{
+    for (var attempt = 0; attempt < 2; attempt++)
+    {
+        try
+        {
+            var src = await r.ResolveHd(id);
+            if (await mux.Stream(ctx, src)) return true;
+        }
+        catch (ResolveException e) { Console.WriteLine($"720p resolve failed for {id}: {e.Message}"); }
+        r.Forget(id, Variant.Hd);
+    }
+    return false;
+}
+
+app.MapFallback(() => Err(404, "not found"));
+
+app.Run();
+
+public partial class Program;
