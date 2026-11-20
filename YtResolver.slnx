@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/YtResolver/YtResolver.csproj" />
+  <Project Path="tests/YtResolver.Tests/YtResolver.Tests.csproj" />
+</Solution>

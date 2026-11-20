@@ -1,0 +1,7 @@
+bin/
+obj/
+.tools/
+.vs/
+.env
+*.user
+publish/
