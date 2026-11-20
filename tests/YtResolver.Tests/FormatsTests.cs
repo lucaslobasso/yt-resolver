@@ -32,6 +32,7 @@ public class FormatsTests
         Assert.EndsWith("music.youtube.com/watch?v=aqz-KE-bpKQ", a[^1]);
         var plain = Resolver.Args("aqz-KE-bpKQ", Variant.Low, "default,-tv", true);
         Assert.DoesNotContain("--extractor-args", plain);
+        Assert.Contains("youtube:player_client=default,-tv,mweb", Resolver.Args("aqz-KE-bpKQ", Variant.Low, "default,-tv", false));
         Assert.EndsWith("www.youtube.com/watch?v=aqz-KE-bpKQ", plain[^1]);
         Assert.Contains("urls", Resolver.Args("aqz-KE-bpKQ", Variant.Hd, "", false));
     }

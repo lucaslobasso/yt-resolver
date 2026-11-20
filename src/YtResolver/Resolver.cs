@@ -68,6 +68,9 @@ public sealed class Resolver(Options opts) : IResolver
     internal static List<string> Args(string id, Variant variant, string clients, bool plainDefaults)
     {
         var args = new List<string> { "-f", Formats.Format(variant), "--no-playlist", "--no-warnings", "--quiet" };
+        // Format 18 is not offered by the clients that remain once the TV ones are excluded (checked
+        // 2026-11-20); the mweb client still has it and its URLs download from any HTTP client.
+        if (!plainDefaults && clients.Length > 0 && variant == Variant.Low) clients += ",mweb";
         if (!plainDefaults && clients.Length > 0) { args.Add("--extractor-args"); args.Add("youtube:player_client=" + clients); }
         if (variant == Variant.Hd) args.AddRange(["--print", "urls"]);
         else args.AddRange(["--print", "url", "--print", "ext"]);
