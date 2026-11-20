@@ -1,15 +1,15 @@
 # yt-resolver
 
-A small LAN service that turns YouTube video ids into playable streams with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and proxies them. One instance serves several apps: the Reel media player (trailers and recaps on Samsung Tizen TVs) and the Tunebox music player.
+A small LAN service that turns YouTube video ids into playable streams with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and proxies them. One instance serves several apps: the [Terminal](https://github.com/lucaslobasso/terminal) media player (trailers and recaps on Samsung Tizen TVs) and the [Station](https://github.com/lucaslobasso/station) music player.
 
 > Unofficial. yt-resolver uses yt-dlp, is for personal use, is not affiliated with Google or YouTube, and can break when YouTube changes things (updating yt-dlp usually fixes it).
 
 ## How it fits together
 
 ```
- Reel (TV / web) ─┐
- Tunebox ─────────┼──>  yt-resolver  ──>  yt-dlp ──> stream URLs (googlevideo)
- any HTTP client ─┘     (port 7340)  ──>  ffmpeg (720p mux)
+ Terminal (TV / web) ─┐
+ Station ─────────────┼──>  yt-resolver  ──>  yt-dlp ──> stream URLs (googlevideo)
+ any HTTP client ─────┘     (port 7340)  ──>  ffmpeg (720p mux)
 ```
 
 The apps never talk to YouTube. The service asks yt-dlp for the stream URL, caches it until 10 minutes before it expires, and streams the bytes itself: no CORS trouble on the TV, Range requests for seeking always work, and an expired URL is renewed transparently.
@@ -83,8 +83,8 @@ Environment variables:
 
 ## How apps use it
 
-- **Tunebox**: set its resolver address to `http://<host>:7340` and play `/stream/{id}?kind=audio` in an `<audio>` element. Calling `/resolve/{id}?kind=audio` ahead of time warms the cache for instant starts.
-- **Reel**: search a trailer with `/search?q=<title> trailer`, then play `/stream/{id}?kind=video` in a `<video>` element (720p; use `q=low` on TVs that struggle, where seeking also works).
+- **Station**: set its resolver address (`STATION_RESOLVER_URL`) to `http://<host>:7340` and play `/stream/{id}?kind=audio` in an `<audio>` element. Calling `/resolve/{id}?kind=audio` ahead of time warms the cache for instant starts.
+- **Terminal**: search a trailer with `/search?q=<title> trailer`, then play `/stream/{id}?kind=video` in a `<video>` element (720p; use `q=low` on TVs that struggle, where seeking also works).
 - Any client behind a token sends `X-Resolver-Token` on every request.
 
 ## Troubleshooting

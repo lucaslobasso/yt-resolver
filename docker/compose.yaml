@@ -1,5 +1,5 @@
 # yt-resolver. Start with:  docker compose -f docker/compose.yaml up -d --build
-# Then call http://<this machine>:7340/info from the apps (Reel, Tunebox).
+# Then call http://<this machine>:7340/info from the apps (Terminal, Station).
 services:
   yt-resolver:
     build:
