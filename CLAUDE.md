@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-dlp and proxies them (audio, 360p progressive, 720p muxed by ffmpeg). Used by Reel and Tunebox. See README.md for the API. Ported from Tunebox's `Resolver`, `MediaClient` and `TtlCache`; keep their proven behaviour.
+yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-dlp and proxies them (audio, 360p progressive, 720p muxed by ffmpeg). Used by Terminal (ex Reel) and Station (ex Tunebox). See README.md for the API. Ported from Station's (then Tunebox's) `Resolver`, `MediaClient` and `TtlCache`; keep their proven behaviour.
 
 ## Commands
 
