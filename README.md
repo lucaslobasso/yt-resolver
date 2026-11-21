@@ -22,9 +22,10 @@ All responses are JSON (camelCase) unless noted. Ids are 11-character YouTube vi
 |---|---|
 | `GET /health` | `200 ok` (plain text, never needs the token) |
 | `GET /info` | `{ name, version, ytdlp }` (`ytdlp` is the yt-dlp version, or `null` when it cannot be started) |
-| `GET /resolve/{id}?kind=audio\|video` | `{ url, ext, expiresAt }`. Audio is m4a (AAC) when available. Video is the single-URL 360p mp4 (format 18), also with `q=low`. |
+| `GET /resolve/{id}?kind=audio\|video` | `{ url, ext, expiresAt }`. Audio is m4a (AAC) when available; `kind=audio&q=low` gives the low-bitrate variant (itag 139, about 48 kbps AAC, falling back to the lowest audio). Video is the single-URL 360p mp4 (format 18), also with `q=low`. |
 | `GET /search?q=&limit=N` | `[{ id, title, channel, durationSec }]`. `limit` 1 to 20, default 5. Cached for 1 hour. |
 | `GET\|HEAD /stream/{id}?kind=audio` | Audio, with Range support (answers 206). |
+| `GET\|HEAD /stream/{id}?kind=audio&q=low` | Low-bitrate audio (about 48 kbps AAC), same Range support. Cached separately from the default. |
 | `GET\|HEAD /stream/{id}?kind=video&q=low` | Progressive mp4 (360p, avc1 + aac), with Range support. |
 | `GET\|HEAD /stream/{id}?kind=video&q=720` | Default for video. 720p avc1 + m4a muxed live by ffmpeg into a fragmented mp4: status 200, no `Content-Length`, no Range (a Range header is ignored). `HEAD` answers 200 with `Content-Type: video/mp4` only. If 720p cannot be resolved, it serves the low stream instead. |
 

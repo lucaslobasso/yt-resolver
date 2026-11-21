@@ -4,14 +4,16 @@ using System.Text.RegularExpressions;
 
 namespace YtResolver;
 
-/// <summary>What a request asks for. Audio and Low are single progressive URLs; Hd is a video and an audio URL.</summary>
-public enum Variant { Audio, Low, Hd }
+/// <summary>What a request asks for. Audio, AudioLow and Low are single progressive URLs; Hd is a video and an audio URL.</summary>
+public enum Variant { Audio, Low, Hd, AudioLow }
 
 /// <summary>Pure logic: format selection, URL checks, search parsing. Kept free of I/O so tests need no yt-dlp.</summary>
 public static partial class Formats
 {
     // m4a (AAC) first: every target plays it, including Chromium 56 on Tizen 5.0. Opus/WebM is a last resort.
     internal const string AudioFormat = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio";
+    // ~48 kbps AAC (itag 139) for slow links; falls back to the lowest m4a, then the lowest audio of any kind.
+    internal const string AudioLowFormat = "bestaudio[ext=m4a][abr<=64]/worstaudio[ext=m4a]/worstaudio";
     // Format 18: 360p progressive MP4 (avc1 + aac), one URL, plays on every TV. Fallback keeps other muxed mp4s.
     internal const string LowFormat = "18/best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=480]";
     // Two URLs: best avc1 mp4 up to 720p, and m4a audio. ffmpeg muxes them.
@@ -27,14 +29,14 @@ public static partial class Formats
     {
         switch (kind)
         {
-            case "audio": return Variant.Audio;
+            case "audio": return q == "low" ? Variant.AudioLow : Variant.Audio;
             case "video":
                 return q switch { null or "" or "720" => Variant.Hd, "low" => Variant.Low, _ => null };
             default: return null;
         }
     }
 
-    internal static string Format(Variant v) => v switch { Variant.Audio => AudioFormat, Variant.Low => LowFormat, _ => HdFormat };
+    internal static string Format(Variant v) => v switch { Variant.Audio => AudioFormat, Variant.AudioLow => AudioLowFormat, Variant.Low => LowFormat, _ => HdFormat };
 
     /// <summary>The proxy only ever fetches from YouTube's media hosts.</summary>
     internal static bool IsYouTubeMedia(string host) =>
