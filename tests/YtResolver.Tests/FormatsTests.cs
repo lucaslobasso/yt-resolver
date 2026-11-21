@@ -4,6 +4,8 @@ public class FormatsTests
 {
     [Theory]
     [InlineData("audio", null, Variant.Audio)]
+    [InlineData("audio", "", Variant.Audio)]
+    [InlineData("audio", "low", Variant.AudioLow)]
     [InlineData("video", null, Variant.Hd)]
     [InlineData("video", "720", Variant.Hd)]
     [InlineData("video", "low", Variant.Low)]
@@ -20,6 +22,7 @@ public class FormatsTests
     public void Format_strings_match_the_contract()
     {
         Assert.StartsWith("bestaudio[ext=m4a]", Formats.Format(Variant.Audio));
+        Assert.Equal("bestaudio[ext=m4a][abr<=64]/worstaudio[ext=m4a]/worstaudio", Formats.Format(Variant.AudioLow));
         Assert.StartsWith("18", Formats.Format(Variant.Low));
         Assert.Equal("bv*[vcodec^=avc1][height<=720][ext=mp4]+ba[ext=m4a]", Formats.Format(Variant.Hd));
     }
@@ -30,6 +33,8 @@ public class FormatsTests
         var a = Resolver.Args("aqz-KE-bpKQ", Variant.Audio, "default,-tv", false);
         Assert.Contains("youtube:player_client=default,-tv", a);
         Assert.EndsWith("music.youtube.com/watch?v=aqz-KE-bpKQ", a[^1]);
+        Assert.EndsWith("music.youtube.com/watch?v=aqz-KE-bpKQ", Resolver.Args("aqz-KE-bpKQ", Variant.AudioLow, "default,-tv", false)[^1]);
+        Assert.Equal("audio/mp4", Resolver.ToSource("https://r1.googlevideo.com/x?expire=1", "m4a", Variant.AudioLow).Mime);
         var plain = Resolver.Args("aqz-KE-bpKQ", Variant.Low, "default,-tv", true);
         Assert.DoesNotContain("--extractor-args", plain);
         Assert.Contains("youtube:player_client=default,-tv,mweb", Resolver.Args("aqz-KE-bpKQ", Variant.Low, "default,-tv", false));

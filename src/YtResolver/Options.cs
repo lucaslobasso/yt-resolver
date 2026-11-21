@@ -2,7 +2,7 @@ namespace YtResolver;
 
 public sealed record Options(int Port, string YtDlp, string Ffmpeg, string YtDlpClients, string? Token)
 {
-    public const string Version = "0.1.0";
+    public const string Version = "0.2.0";
 
     public static Options From(IConfiguration c)
     {

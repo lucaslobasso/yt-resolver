@@ -74,7 +74,7 @@ public sealed class Resolver(Options opts) : IResolver
         if (!plainDefaults && clients.Length > 0) { args.Add("--extractor-args"); args.Add("youtube:player_client=" + clients); }
         if (variant == Variant.Hd) args.AddRange(["--print", "urls"]);
         else args.AddRange(["--print", "url", "--print", "ext"]);
-        var host = variant == Variant.Audio ? "https://music.youtube.com/watch?v=" : "https://www.youtube.com/watch?v=";
+        var host = variant is Variant.Audio or Variant.AudioLow ? "https://music.youtube.com/watch?v=" : "https://www.youtube.com/watch?v=";
         args.AddRange(["--", host + id]);
         return args;
     }
@@ -104,7 +104,7 @@ public sealed class Resolver(Options opts) : IResolver
     {
         var uri = Formats.MediaUri(url) ?? throw new ResolveException("yt-dlp returned an unexpected URL");
         var expires = Formats.ParseExpire(uri) ?? DateTimeOffset.UtcNow.AddHours(5);
-        return new Source(url, Formats.Mime(ext, variant != Variant.Audio), ext, expires);
+        return new Source(url, Formats.Mime(ext, variant is not (Variant.Audio or Variant.AudioLow)), ext, expires);
     }
 
     async Task<SearchItem[]> RunSearch(string query, int limit)
