@@ -14,7 +14,7 @@ public sealed class ResolveException(string message) : Exception(message);
 public interface IResolver
 {
     Task<Source> Resolve(string id, Variant variant);
-    Task<HdSource> ResolveHd(string id);
+    Task<HdSource> ResolveHd(string id, Variant variant);
     Task<SearchItem[]> Search(string query, int limit);
     /// <summary>Drops the cached URL after the host refused it; the next resolve uses yt-dlp's plain defaults.</summary>
     void Forget(string id, Variant variant);
@@ -45,8 +45,8 @@ public sealed class Resolver(Options opts) : IResolver
     public Task<Source> Resolve(string id, Variant variant) =>
         cache.Get(Key(id, variant), () => RunSingle(id, variant), s => Ttl(s.Expires));
 
-    public Task<HdSource> ResolveHd(string id) =>
-        hdCache.Get(Key(id, Variant.Hd), () => RunPair(id), s => Ttl(s.Expires));
+    public Task<HdSource> ResolveHd(string id, Variant variant) =>
+        hdCache.Get(Key(id, variant), () => RunPair(id, variant), s => Ttl(s.Expires));
 
     public Task<SearchItem[]> Search(string query, int limit) =>
         searches.Get(limit + "|" + query.ToLowerInvariant(), () => RunSearch(query, limit), _ => TimeSpan.FromHours(1));
@@ -72,7 +72,7 @@ public sealed class Resolver(Options opts) : IResolver
         // 2026-11-20); the mweb client still has it and its URLs download from any HTTP client.
         if (!plainDefaults && clients.Length > 0 && variant == Variant.Low) clients += ",mweb";
         if (!plainDefaults && clients.Length > 0) { args.Add("--extractor-args"); args.Add("youtube:player_client=" + clients); }
-        if (variant == Variant.Hd) args.AddRange(["--print", "urls"]);
+        if (Formats.IsMuxed(variant)) args.AddRange(["--print", "urls"]);
         else args.AddRange(["--print", "url", "--print", "ext"]);
         var host = variant is Variant.Audio or Variant.AudioLow ? "https://music.youtube.com/watch?v=" : "https://www.youtube.com/watch?v=";
         args.AddRange(["--", host + id]);
@@ -87,10 +87,10 @@ public sealed class Resolver(Options opts) : IResolver
         return ToSource(lines[0], lines[1], variant);
     }
 
-    async Task<HdSource> RunPair(string id)
+    async Task<HdSource> RunPair(string id, Variant variant)
     {
-        var plain = fallback.TryRemove(Key(id, Variant.Hd), out _);
-        var lines = await Run(Args(id, Variant.Hd, opts.YtDlpClients, plain));
+        var plain = fallback.TryRemove(Key(id, variant), out _);
+        var lines = await Run(Args(id, variant, opts.YtDlpClients, plain));
         if (lines.Length < 2) throw new ResolveException("yt-dlp returned no separate video and audio");
         var v = Formats.MediaUri(lines[0]);
         var a = Formats.MediaUri(lines[1]);

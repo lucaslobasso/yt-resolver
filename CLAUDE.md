@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-dlp and proxies them (audio, 360p progressive, 720p muxed by ffmpeg). Used by Terminal (ex Reel) and Station (ex Tunebox). See README.md for the API. Ported from Station's (then Tunebox's) `Resolver`, `MediaClient` and `TtlCache`; keep their proven behaviour.
+yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-dlp and proxies them (audio, 360p progressive, 720p, 1080p and 2160p muxed by ffmpeg). Used by Terminal (ex Reel) and Station (ex Tunebox). See README.md for the API. Ported from Station's (then Tunebox's) `Resolver`, `MediaClient` and `TtlCache`; keep their proven behaviour.
 
 ## Commands
 
@@ -22,5 +22,6 @@ yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-d
 ## YouTube notes (verified 2026-11-20)
 
 - Format 18 (360p progressive mp4) is not offered when the TV clients are excluded; the Low variant adds the `mweb` client (`Resolver.Args`). The `android_vr` client offers it but its URLs answer 403.
+- Tiers (`q`): `low` (format 18), `720` (default), `1080` (`bv*[vcodec^=avc1][height<=1080][ext=mp4]+ba[ext=m4a]`), `2160` (`bv*[vcodec^=vp09][height<=2160]+ba[ext=m4a]`, VP9 copied into fragmented mp4 with AAC). A muxed tier that fails falls back one tier at a time: 2160, 1080, 720, low (logged).
 - 720p: `bv*[vcodec^=avc1][height<=720][ext=mp4]+ba[ext=m4a]` with `--print urls` gives the video URL then the audio URL; ffmpeg copies both into a fragmented mp4 on stdout (`Muxer`). If ffmpeg outputs nothing the route re-resolves once, then falls back to the low stream.
 - `--flat-playlist` search results sometimes lack `channel`; the field is then an empty string.

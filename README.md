@@ -27,7 +27,9 @@ All responses are JSON (camelCase) unless noted. Ids are 11-character YouTube vi
 | `GET\|HEAD /stream/{id}?kind=audio` | Audio, with Range support (answers 206). |
 | `GET\|HEAD /stream/{id}?kind=audio&q=low` | Low-bitrate audio (about 48 kbps AAC), same Range support. Cached separately from the default. |
 | `GET\|HEAD /stream/{id}?kind=video&q=low` | Progressive mp4 (360p, avc1 + aac), with Range support. |
-| `GET\|HEAD /stream/{id}?kind=video&q=720` | Default for video. 720p avc1 + m4a muxed live by ffmpeg into a fragmented mp4: status 200, no `Content-Length`, no Range (a Range header is ignored). `HEAD` answers 200 with `Content-Type: video/mp4` only. If 720p cannot be resolved, it serves the low stream instead. |
+| `GET\|HEAD /stream/{id}?kind=video&q=1080` | 1080p avc1 + m4a, muxed like 720. Falls back to 720, then low. |
+| `GET\|HEAD /stream/{id}?kind=video&q=2160` | Up to 2160p VP9 (copied, no transcode) + m4a AAC in a fragmented mp4, muxed like 720. Needs a TV or browser with VP9 in MP4 support. Falls back to 1080, 720, then low. |
+| `GET\|HEAD /stream/{id}?kind=video&q=720` | Default for video. 720p avc1 + m4a muxed live by ffmpeg into a fragmented mp4: status 200, no `Content-Length`, no Range (a Range header is ignored). `HEAD` answers 200 with `Content-Type: video/mp4` only. If 720p cannot be resolved, it serves the low stream instead. Valid `q` for video: `low`, `720`, `1080`, `2160`. |
 
 Errors: `400` bad id or parameter, `401` token missing or wrong, `502` YouTube or yt-dlp failed. Body `{ "error": "..." }`.
 
@@ -107,7 +109,7 @@ dotnet publish src/YtResolver -c Release -r win-x64     # Native AOT
 
 ## Layout
 
-- `src/YtResolver/`: .NET 11 Native AOT minimal API. `Resolver.cs` (yt-dlp), `MediaClient.cs` (Range proxy), `Muxer.cs` (ffmpeg 720p), `Formats.cs` (pure logic), `TtlCache.cs`, `Options.cs`, `Models.cs`, `Program.cs`.
+- `src/YtResolver/`: .NET 11 Native AOT minimal API. `Resolver.cs` (yt-dlp), `MediaClient.cs` (Range proxy), `Muxer.cs` (ffmpeg mux, 720/1080/2160), `Formats.cs` (pure logic), `TtlCache.cs`, `Options.cs`, `Models.cs`, `Program.cs`.
 - `tests/YtResolver.Tests/`: xunit tests for the pure logic.
 - `docker/`: `Dockerfile`, `entrypoint.sh`, `compose.yaml`.
 

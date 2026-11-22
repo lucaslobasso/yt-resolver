@@ -8,6 +8,8 @@ public class FormatsTests
     [InlineData("audio", "low", Variant.AudioLow)]
     [InlineData("video", null, Variant.Hd)]
     [InlineData("video", "720", Variant.Hd)]
+    [InlineData("video", "1080", Variant.Hd1080)]
+    [InlineData("video", "2160", Variant.Uhd)]
     [InlineData("video", "low", Variant.Low)]
     public void Select_maps_kind_and_quality(string kind, string? q, Variant expected) =>
         Assert.Equal(expected, Formats.Select(kind, q));
@@ -15,7 +17,8 @@ public class FormatsTests
     [Theory]
     [InlineData("image", null)]
     [InlineData(null, null)]
-    [InlineData("video", "1080")]
+    [InlineData("video", "1440")]
+    [InlineData("video", "4k")]
     public void Select_rejects_unknown(string? kind, string? q) => Assert.Null(Formats.Select(kind, q));
 
     [Fact]
@@ -25,6 +28,20 @@ public class FormatsTests
         Assert.Equal("bestaudio[ext=m4a][abr<=64]/worstaudio[ext=m4a]/worstaudio", Formats.Format(Variant.AudioLow));
         Assert.StartsWith("18", Formats.Format(Variant.Low));
         Assert.Equal("bv*[vcodec^=avc1][height<=720][ext=mp4]+ba[ext=m4a]", Formats.Format(Variant.Hd));
+        Assert.Equal("bv*[vcodec^=avc1][height<=1080][ext=mp4]+ba[ext=m4a]", Formats.Format(Variant.Hd1080));
+        Assert.Equal("bv*[vcodec^=vp09][height<=2160]+ba[ext=m4a]", Formats.Format(Variant.Uhd));
+    }
+
+    [Fact]
+    public void Fallback_chain_goes_2160_1080_720_low()
+    {
+        var chain = new List<Variant> { Variant.Uhd };
+        while (Formats.Lower(chain[^1]) is { } next) chain.Add(next);
+        Assert.Equal([Variant.Uhd, Variant.Hd1080, Variant.Hd, Variant.Low], chain);
+        Assert.All(chain.Take(3), v => Assert.True(Formats.IsMuxed(v)));
+        Assert.False(Formats.IsMuxed(Variant.Low));
+        Assert.Null(Formats.Lower(Variant.Audio));
+        Assert.Contains("urls", Resolver.Args("aqz-KE-bpKQ", Variant.Uhd, "", false));
     }
 
     [Fact]
