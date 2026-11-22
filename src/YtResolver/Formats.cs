@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace YtResolver;
 
-/// <summary>What a request asks for. Audio, AudioLow and Low are single progressive URLs; Hd is a video and an audio URL.</summary>
-public enum Variant { Audio, Low, Hd, AudioLow }
+/// <summary>What a request asks for. Audio, AudioLow and Low are single progressive URLs; Hd (720p), Hd1080 and Uhd (2160p) are a video and an audio URL muxed by ffmpeg.</summary>
+public enum Variant { Audio, Low, Hd, AudioLow, Hd1080, Uhd }
 
 /// <summary>Pure logic: format selection, URL checks, search parsing. Kept free of I/O so tests need no yt-dlp.</summary>
 public static partial class Formats
@@ -19,6 +19,11 @@ public static partial class Formats
     // Two URLs: best avc1 mp4 up to 720p, and m4a audio. ffmpeg muxes them.
     internal const string HdFormat = "bv*[vcodec^=avc1][height<=720][ext=mp4]+ba[ext=m4a]";
 
+    // 1080p: avc1 tops out at 1080p on YouTube, so this stays H.264 + AAC like the 720p tier.
+    internal const string Hd1080Format = "bv*[vcodec^=avc1][height<=1080][ext=mp4]+ba[ext=m4a]";
+    // 2160p: only VP9 (vp09) or AV1 exist above 1080p; VP9 is copied from its webm into mp4 with AAC audio.
+    internal const string UhdFormat = "bv*[vcodec^=vp09][height<=2160]+ba[ext=m4a]";
+
     [GeneratedRegex("^[A-Za-z0-9_-]{11}$")]
     private static partial Regex VideoRe();
 
@@ -31,12 +36,20 @@ public static partial class Formats
         {
             case "audio": return q == "low" ? Variant.AudioLow : Variant.Audio;
             case "video":
-                return q switch { null or "" or "720" => Variant.Hd, "low" => Variant.Low, _ => null };
+                return q switch { null or "" or "720" => Variant.Hd, "1080" => Variant.Hd1080, "2160" => Variant.Uhd, "low" => Variant.Low, _ => null };
             default: return null;
         }
     }
 
-    internal static string Format(Variant v) => v switch { Variant.Audio => AudioFormat, Variant.AudioLow => AudioLowFormat, Variant.Low => LowFormat, _ => HdFormat };
+    internal static string Format(Variant v) => v switch { Variant.Audio => AudioFormat, Variant.AudioLow => AudioLowFormat, Variant.Low => LowFormat, Variant.Hd1080 => Hd1080Format, Variant.Uhd => UhdFormat, _ => HdFormat };
+
+    /// <summary>True for the tiers that need a video and an audio URL muxed by ffmpeg.</summary>
+    internal static bool IsMuxed(Variant v) => v is Variant.Hd or Variant.Hd1080 or Variant.Uhd;
+
+    /// <summary>The next tier down when one is unavailable: 2160 to 1080 to 720 to low. Null at the bottom or for non-video variants.</summary>
+    internal static Variant? Lower(Variant v) => v switch { Variant.Uhd => Variant.Hd1080, Variant.Hd1080 => Variant.Hd, Variant.Hd => Variant.Low, _ => null };
+
+    internal static string Label(Variant v) => v switch { Variant.Uhd => "2160p", Variant.Hd1080 => "1080p", Variant.Hd => "720p", _ => v.ToString() };
 
     /// <summary>The proxy only ever fetches from YouTube's media hosts.</summary>
     internal static bool IsYouTubeMedia(string host) =>

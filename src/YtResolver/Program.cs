@@ -68,9 +68,9 @@ app.MapGet("/resolve/{id}", (IResolver r, string id, string? kind, string? q) =>
 {
     if (!Formats.IsVideoId(id)) return Err(400, "invalid id");
     var variant = Formats.Select(kind ?? "audio", q);
-    if (variant is null) return Err(400, "kind must be audio or video, q must be low or 720");
+    if (variant is null) return Err(400, "kind must be audio or video, q must be low, 720, 1080 or 2160");
     // A single URL can only be a progressive stream, so video resolves to the low (format 18) one.
-    var src = await r.Resolve(id, variant == Variant.Hd ? Variant.Low : variant.Value);
+    var src = await r.Resolve(id, Formats.IsMuxed(variant.Value) ? Variant.Low : variant.Value);
     return Results.Json(new ResolveResponse(src.Url, src.Ext, src.Expires), ResolverJson.Default.ResolveResponse);
 }));
 
@@ -87,15 +87,17 @@ app.MapMethods("/stream/{id}", ["GET", "HEAD"], async (HttpContext ctx, IResolve
 {
     if (!Formats.IsVideoId(id)) { await Err(400, "invalid id").ExecuteAsync(ctx); return; }
     var variant = Formats.Select(kind ?? "audio", q);
-    if (variant is null) { await Err(400, "kind must be audio or video, q must be low or 720").ExecuteAsync(ctx); return; }
+    if (variant is null) { await Err(400, "kind must be audio or video, q must be low, 720, 1080 or 2160").ExecuteAsync(ctx); return; }
     try
     {
-        if (variant == Variant.Hd)
+        // Muxed tiers fall back one tier at a time: 2160 -> 1080 -> 720 -> low.
+        while (Formats.IsMuxed(variant.Value))
         {
             if (HttpMethods.IsHead(ctx.Request.Method)) { ctx.Response.StatusCode = 200; ctx.Response.ContentType = "video/mp4"; return; }
-            if (await StreamHd(ctx, r, mux, id)) return;
-            Console.WriteLine($"720p unavailable for {id}, falling back to low");
-            variant = Variant.Low;
+            if (await StreamMuxed(ctx, r, mux, id, variant.Value)) return;
+            var lower = Formats.Lower(variant.Value)!.Value;
+            Console.WriteLine($"{Formats.Label(variant.Value)} unavailable for {id}, falling back to {Formats.Label(lower)}");
+            variant = lower;
         }
         await media.Proxy(ctx, r, id, variant.Value);
     }
@@ -104,18 +106,18 @@ app.MapMethods("/stream/{id}", ["GET", "HEAD"], async (HttpContext ctx, IResolve
     catch (Exception) when (ctx.RequestAborted.IsCancellationRequested) { /* the player moved on */ }
 });
 
-// One re-resolve if ffmpeg got nothing (expired or refused URL). False: caller falls back to low.
-static async Task<bool> StreamHd(HttpContext ctx, IResolver r, Muxer mux, string id)
+// One re-resolve if ffmpeg got nothing (expired or refused URL). False: caller falls back one tier.
+static async Task<bool> StreamMuxed(HttpContext ctx, IResolver r, Muxer mux, string id, Variant variant)
 {
     for (var attempt = 0; attempt < 2; attempt++)
     {
         try
         {
-            var src = await r.ResolveHd(id);
+            var src = await r.ResolveHd(id, variant);
             if (await mux.Stream(ctx, src)) return true;
         }
-        catch (ResolveException e) { Console.WriteLine($"720p resolve failed for {id}: {e.Message}"); }
-        r.Forget(id, Variant.Hd);
+        catch (ResolveException e) { Console.WriteLine($"{Formats.Label(variant)} resolve failed for {id}: {e.Message}"); }
+        r.Forget(id, variant);
     }
     return false;
 }
