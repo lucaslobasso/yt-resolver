@@ -1,11 +1,11 @@
 # CLAUDE.md
 
-yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-dlp and proxies them (audio, 360p progressive, 720p, 1080p and 2160p muxed by ffmpeg). Used by Terminal (ex Reel) and Station (ex Tunebox). See README.md for the API. Ported from Station's (then Tunebox's) `Resolver`, `MediaClient` and `TtlCache`; keep their proven behaviour.
+yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-dlp and proxies them (audio, 360p progressive, 720p, 1080p and 2160p muxed by ffmpeg). Used by Terminal (ex Reel) and Tube (ex Station, ex Tunebox). See README.md for the API. Ported from Tube's (then Station's / Tunebox's) `Resolver`, `MediaClient` and `TtlCache`; keep their proven behaviour.
 
 ## Commands
 
 - `dotnet build`, `dotnet test` (repo root).
-- Run: `dotnet run --project src/YtResolver` (env `YTR_YTDLP`, `YTR_FFMPEG`, `YTR_PORT`, `YTR_TOKEN`).
+- Run: `dotnet run --project src/YtResolver` (env `YTR_YTDLP`, `YTR_FFMPEG`, `YTR_PORT`, `YTR_TOKEN`, `YTR_COOKIES`, `YTR_ACCOUNT_TOKEN`).
 - AOT check: `dotnet publish src/YtResolver -c Release -r win-x64 -o publish` (`publish/` is gitignored; `TreatWarningsAsErrors` fails the build on any trim or AOT warning).
 - Docker: `docker build -f docker/Dockerfile -t yt-resolver:local .`; compose in `docker/compose.yaml`.
 - Local tools (yt-dlp.exe etc.) go in the gitignored `.tools/`.
@@ -16,6 +16,7 @@ yt-resolver is a LAN sidecar: it resolves YouTube video ids to streams with yt-d
 - Pure logic (format selection, host check, expire parsing, search parsing, Range parsing) lives in `Formats.cs` and `MediaClient.ParseRange` so tests need no network or yt-dlp. Add a test for every change there.
 - Keep: max 4 concurrent yt-dlp runs, 40 s timeout, cache until googlevideo `expire` minus 10 min (`Resolver.Ttl`), only `*.googlevideo.com` https hosts, TV-client exclusion default with plain-defaults retry after a refusal (`Resolver.Forget`), proxied chunks at most 4 MB, one re-resolve on 403/404/410.
 - Config comes from `YTR_*` environment variables only (`Options.cs`). Document new ones in README.md and `docker/compose.yaml`.
+- Account mode (`Account.cs`): cookies only for requests whose `X-Resolver-Account` equals `YTR_ACCOUNT_TOKEN` (constant-time) with `YTR_COOKIES` set; every `IResolver` call takes the account flag, and cache keys / `Forget` / the fallback set include it (`Resolver.Key`). yt-dlp gets `--cookies` with a per-run temp copy (`Account.Copy`), never the mounted file. A sign-in error on an account run sets `/info` `account: "expired"` and retries anonymously; success resets it. Never log cookie values. Unverified against live YouTube (no signed-in run was made when it was added).
 - Never log the token. `/health` is the only route without the token check.
 - Shell scripts keep LF endings (`.gitattributes`).
 

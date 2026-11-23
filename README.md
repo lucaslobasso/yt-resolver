@@ -1,6 +1,6 @@
 # yt-resolver
 
-A small LAN service that turns YouTube video ids into playable streams with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and proxies them. One instance serves several apps: the [Terminal](https://github.com/lucaslobasso/terminal) media player (trailers and recaps on Samsung Tizen TVs) and the [Station](https://github.com/lucaslobasso/station) music player.
+A small LAN service that turns YouTube video ids into playable streams with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and proxies them. One instance serves several apps: the [Terminal](https://github.com/lucaslobasso/terminal) media player (trailers and recaps on Samsung Tizen TVs) and the [Tube](https://github.com/lucaslobasso/station) music player (formerly Station).
 
 > Unofficial. yt-resolver uses yt-dlp, is for personal use, is not affiliated with Google or YouTube, and can break when YouTube changes things (updating yt-dlp usually fixes it).
 
@@ -8,7 +8,7 @@ A small LAN service that turns YouTube video ids into playable streams with [yt-
 
 ```
  Terminal (TV / web) ─┐
- Station ─────────────┼──>  yt-resolver  ──>  yt-dlp ──> stream URLs (googlevideo)
+ Tube ────────────────┼──>  yt-resolver  ──>  yt-dlp ──> stream URLs (googlevideo)
  any HTTP client ─────┘     (port 7340)  ──>  ffmpeg (720p mux)
 ```
 
@@ -21,7 +21,7 @@ All responses are JSON (camelCase) unless noted. Ids are 11-character YouTube vi
 | Route | Answer |
 |---|---|
 | `GET /health` | `200 ok` (plain text, never needs the token) |
-| `GET /info` | `{ name, version, ytdlp }` (`ytdlp` is the yt-dlp version, or `null` when it cannot be started) |
+| `GET /info` | `{ name, version, ytdlp, account }` (`ytdlp` is the yt-dlp version, or `null` when it cannot be started; `account` is `missing`, `configured` or `expired`, see Account mode) |
 | `GET /resolve/{id}?kind=audio\|video` | `{ url, ext, expiresAt }`. Audio is m4a (AAC) when available; `kind=audio&q=low` gives the low-bitrate variant (itag 139, about 48 kbps AAC, falling back to the lowest audio). Video is the single-URL 360p mp4 (format 18), also with `q=low`. |
 | `GET /search?q=&limit=N` | `[{ id, title, channel, durationSec }]`. `limit` 1 to 20, default 5. Cached for 1 hour. |
 | `GET\|HEAD /stream/{id}?kind=audio` | Audio, with Range support (answers 206). |
@@ -82,11 +82,22 @@ Environment variables:
 | `YTR_FFMPEG` | `ffmpeg` | ffmpeg command or path (720p only). |
 | `YTR_YTDLP_CLIENTS` | `default,-tv_samsung,-tv,-tv_simply` | yt-dlp's YouTube clients (`player_client`); `none` lets yt-dlp choose. The TV clients are left out because their URLs have been refused to anything but yt-dlp's own downloader. |
 | `YTR_TOKEN` | (none) | When set, every route except `/health` needs the header `X-Resolver-Token: <value>`. |
+| `YTR_COOKIES` | (none) | Path to a Netscape `cookies.txt` of a YouTube (Music) account. Only used for account requests (below). Mount it read-only. |
+| `YTR_ACCOUNT_TOKEN` | (none) | Secret that turns a request into an account request: header `X-Resolver-Account: <value>`. Both this and `YTR_COOKIES` must be set. |
 | `YTR_UPDATE_YTDLP` | `1` in Docker | `1` updates yt-dlp when the container starts; `0` keeps the version in the image. |
+
+## Account mode
+
+Optional, for apps with a signed-in user (Tube): Premium audio quality and age-restricted videos.
+
+- A request (`/resolve`, `/stream`, `/search`) uses the account only when it carries `X-Resolver-Account` equal to `YTR_ACCOUNT_TOKEN` (constant-time compare) and `YTR_COOKIES` is set. Every other request is anonymous, exactly as without an account (Terminal never sends the header).
+- yt-dlp gets `--cookies <copy>`: a temporary copy of the file per run, deleted afterwards, because yt-dlp writes refreshed cookies back. The configured file is only read (mount it `:ro`). Cookie values are never logged.
+- Account and anonymous URLs are cached apart (cache keys and the refused-once set include the account flag).
+- When yt-dlp reports a sign-in or cookie error on an account request, `/info` says `account: "expired"` and the request is retried anonymously; the next successful account run resets it. Refresh the cookies file to fix it; no restart needed (each run copies the current file).
 
 ## How apps use it
 
-- **Station**: set its resolver address (`STATION_RESOLVER_URL`) to `http://<host>:7340` and play `/stream/{id}?kind=audio` in an `<audio>` element. Calling `/resolve/{id}?kind=audio` ahead of time warms the cache for instant starts.
+- **Tube** (formerly Station): set its resolver address (`TUBE_RESOLVER_URL`) to `http://<host>:7340` and play `/stream/{id}?kind=audio` in an `<audio>` element. Signed in, it also sends `X-Resolver-Account` (`TUBE_RESOLVER_ACCOUNT_TOKEN` = `YTR_ACCOUNT_TOKEN`). Calling `/resolve/{id}?kind=audio` ahead of time warms the cache for instant starts.
 - **Terminal**: search a trailer with `/search?q=<title> trailer`, then play `/stream/{id}?kind=video` in a `<video>` element (720p; use `q=low` on TVs that struggle, where seeking also works).
 - Any client behind a token sends `X-Resolver-Token` on every request.
 
@@ -95,6 +106,7 @@ Environment variables:
 | Problem | Fix |
 |---|---|
 | `/info` shows `"ytdlp": null` | Install yt-dlp or set `YTR_YTDLP`. |
+| `/info` shows `"account": "expired"` | The cookies were refused. Export `cookies.txt` again from a private window signed in to YouTube Music and replace the file. |
 | Streams stopped working after working before | Update yt-dlp (`docker restart yt-resolver`, or `winget upgrade yt-dlp.yt-dlp`). |
 | 720p always plays the low stream | ffmpeg is missing or failing; check the log and `YTR_FFMPEG`. |
 | The first request takes a few seconds | Normal: yt-dlp resolves it. Later ones come from the cache. |
