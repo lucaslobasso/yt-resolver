@@ -31,14 +31,14 @@ public sealed partial class MediaClient(HttpClient http)
         return (start, end);
     }
 
-    public async Task Proxy(HttpContext ctx, IResolver resolver, string id, Variant variant)
+    public async Task Proxy(HttpContext ctx, IResolver resolver, string id, Variant variant, bool account = false)
     {
         var range = ParseRange(ctx.Request.Headers.Range.ToString());
         var head = HttpMethods.IsHead(ctx.Request.Method);
 
         for (var attempt = 0; ; attempt++)
         {
-            var src = await resolver.Resolve(id, variant);
+            var src = await resolver.Resolve(id, variant, account);
             var start = range?.start ?? 0;
             var end = range?.end ?? start + MaxChunk - 1;
             if (end - start + 1 > MaxChunk) end = start + MaxChunk - 1;
@@ -56,7 +56,7 @@ public sealed partial class MediaClient(HttpClient http)
             // Expired or revoked URL: resolve again once.
             if (res.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Gone or HttpStatusCode.NotFound && attempt == 0)
             {
-                resolver.Forget(id, variant);
+                resolver.Forget(id, variant, account);
                 continue;
             }
             if (res.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)

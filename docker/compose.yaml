@@ -1,5 +1,5 @@
 # yt-resolver. Start with:  docker compose -f docker/compose.yaml up -d --build
-# Then call http://<this machine>:7340/info from the apps (Terminal, Station).
+# Then call http://<this machine>:7340/info from the apps (Terminal, Tube).
 services:
   yt-resolver:
     build:
@@ -10,10 +10,16 @@ services:
     restart: unless-stopped
     ports:
       - "${YTR_PORT:-7340}:7340"
+    volumes:
+      - ${YTR_ACCOUNT_DIR:-./account}:/account:ro
     environment:
       # 1: update yt-dlp on every start (recommended). 0: keep the version in the image.
       YTR_UPDATE_YTDLP: ${YTR_UPDATE_YTDLP:-1}
       # Optional shared secret; when set, every route except /health needs header X-Resolver-Token.
       YTR_TOKEN: ${YTR_TOKEN:-}
+      # Optional account (Tube): cookies.txt in YTR_ACCOUNT_DIR (mounted read-only), used only for requests
+      # whose X-Resolver-Account header equals YTR_ACCOUNT_TOKEN. Leave the token empty to stay anonymous.
+      YTR_COOKIES: /account/cookies.txt
+      YTR_ACCOUNT_TOKEN: ${YTR_ACCOUNT_TOKEN:-}
       # yt-dlp YouTube clients; "none" lets yt-dlp choose.
       YTR_YTDLP_CLIENTS: ${YTR_YTDLP_CLIENTS:-default,-tv_samsung,-tv,-tv_simply}

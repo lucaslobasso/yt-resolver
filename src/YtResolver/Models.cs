@@ -2,7 +2,8 @@ using System.Text.Json.Serialization;
 
 namespace YtResolver;
 
-public sealed record InfoResponse(string Name, string Version, string? Ytdlp);
+/// <summary>Account: "missing" (not configured or no cookies file), "configured", or "expired" (yt-dlp reported a sign-in error on an account request).</summary>
+public sealed record InfoResponse(string Name, string Version, string? Ytdlp, string Account = "missing");
 
 public sealed record ResolveResponse(string Url, string Ext, DateTimeOffset ExpiresAt);
 
