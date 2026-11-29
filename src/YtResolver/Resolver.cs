@@ -11,14 +11,13 @@ public sealed record HdSource(string VideoUrl, string AudioUrl, DateTimeOffset E
 /// <summary>Thrown when yt-dlp could not find anything playable or searchable.</summary>
 public sealed class ResolveException(string message) : Exception(message);
 
-/// <summary>Every call takes the account flag (<see cref="Account.Requested"/>); account and anonymous results are cached apart.</summary>
 public interface IResolver
 {
-    Task<Source> Resolve(string id, Variant variant, bool account = false);
-    Task<HdSource> ResolveHd(string id, Variant variant, bool account = false);
-    Task<SearchItem[]> Search(string query, int limit, bool account = false);
+    Task<Source> Resolve(string id, Variant variant);
+    Task<HdSource> ResolveHd(string id, Variant variant);
+    Task<SearchItem[]> Search(string query, int limit);
     /// <summary>Drops the cached URL after the host refused it; the next resolve uses yt-dlp's plain defaults.</summary>
-    void Forget(string id, Variant variant, bool account = false);
+    void Forget(string id, Variant variant);
 }
 
 /// <summary>
@@ -26,7 +25,7 @@ public interface IResolver
 /// (signatures, "n" throttling, PO tokens); yt-dlp keeps up with that, so this service does not
 /// try to. Results are cached until shortly before the URL expires.
 /// </summary>
-public sealed class Resolver(Options opts, Account? accountMode = null) : IResolver
+public sealed class Resolver(Options opts) : IResolver
 {
     readonly TtlCache<Source> cache = new(2000);
     readonly TtlCache<HdSource> hdCache = new(500);
@@ -35,10 +34,7 @@ public sealed class Resolver(Options opts, Account? accountMode = null) : IResol
     // Streams whose URL was refused once: the next resolve uses yt-dlp's plain defaults instead.
     readonly ConcurrentDictionary<string, bool> fallback = new();
 
-    readonly Account? acct = accountMode;
-
-    // Keyed by id, variant and account, so account URLs (Premium, age-restricted) never reach anonymous callers.
-    internal static string Key(string id, Variant v, bool account = false) => id + "|" + v + (account ? "|account" : "");
+    internal static string Key(string id, Variant v) => id + "|" + v;
 
     static TimeSpan Ttl(DateTimeOffset expires)
     {
@@ -46,18 +42,18 @@ public sealed class Resolver(Options opts, Account? accountMode = null) : IResol
         return left > TimeSpan.Zero ? left : TimeSpan.FromMinutes(1);
     }
 
-    public Task<Source> Resolve(string id, Variant variant, bool account = false) =>
-        cache.Get(Key(id, variant, account), () => RunSingle(id, variant, account), s => Ttl(s.Expires));
+    public Task<Source> Resolve(string id, Variant variant) =>
+        cache.Get(Key(id, variant), () => RunSingle(id, variant), s => Ttl(s.Expires));
 
-    public Task<HdSource> ResolveHd(string id, Variant variant, bool account = false) =>
-        hdCache.Get(Key(id, variant, account), () => RunPair(id, variant, account), s => Ttl(s.Expires));
+    public Task<HdSource> ResolveHd(string id, Variant variant) =>
+        hdCache.Get(Key(id, variant), () => RunPair(id, variant), s => Ttl(s.Expires));
 
-    public Task<SearchItem[]> Search(string query, int limit, bool account = false) =>
-        searches.Get((account ? "account|" : "") + limit + "|" + query.ToLowerInvariant(), () => RunSearch(query, limit, account), _ => TimeSpan.FromHours(1));
+    public Task<SearchItem[]> Search(string query, int limit) =>
+        searches.Get(limit + "|" + query.ToLowerInvariant(), () => RunSearch(query, limit), _ => TimeSpan.FromHours(1));
 
-    public void Forget(string id, Variant variant, bool account = false)
+    public void Forget(string id, Variant variant)
     {
-        var key = Key(id, variant, account);
+        var key = Key(id, variant);
         cache.Forget(key);
         hdCache.Forget(key);
         fallback[key] = true;
@@ -69,15 +65,13 @@ public sealed class Resolver(Options opts, Account? accountMode = null) : IResol
     /// but yt-dlp's own downloader. The other default clients give URLs that play from any HTTP
     /// client, so the TV ones are left out unless a URL was refused once.
     /// </summary>
-    /// <param name="cookies">A temporary copy of the account's cookies.txt for an account request, else null.</param>
-    internal static List<string> Args(string id, Variant variant, string clients, bool plainDefaults, string? cookies = null)
+    internal static List<string> Args(string id, Variant variant, string clients, bool plainDefaults)
     {
         var args = new List<string> { "-f", Formats.Format(variant), "--no-playlist", "--no-warnings", "--quiet" };
         // Format 18 is not offered by the clients that remain once the TV ones are excluded (checked
         // 2026-11-20); the mweb client still has it and its URLs download from any HTTP client.
         if (!plainDefaults && clients.Length > 0 && variant == Variant.Low) clients += ",mweb";
         if (!plainDefaults && clients.Length > 0) { args.Add("--extractor-args"); args.Add("youtube:player_client=" + clients); }
-        if (cookies is not null) { args.Add("--cookies"); args.Add(cookies); }
         if (Formats.IsMuxed(variant)) args.AddRange(["--print", "urls"]);
         else args.AddRange(["--print", "url", "--print", "ext"]);
         var host = variant is Variant.Audio or Variant.AudioLow ? "https://music.youtube.com/watch?v=" : "https://www.youtube.com/watch?v=";
@@ -85,18 +79,18 @@ public sealed class Resolver(Options opts, Account? accountMode = null) : IResol
         return args;
     }
 
-    async Task<Source> RunSingle(string id, Variant variant, bool account)
+    async Task<Source> RunSingle(string id, Variant variant)
     {
-        var plain = fallback.TryRemove(Key(id, variant, account), out _);
-        var lines = await Run(c => Args(id, variant, opts.YtDlpClients, plain, c), account);
+        var plain = fallback.TryRemove(Key(id, variant), out _);
+        var lines = await Run(Args(id, variant, opts.YtDlpClients, plain));
         if (lines.Length < 2) throw new ResolveException("yt-dlp returned no stream");
         return ToSource(lines[0], lines[1], variant);
     }
 
-    async Task<HdSource> RunPair(string id, Variant variant, bool account)
+    async Task<HdSource> RunPair(string id, Variant variant)
     {
-        var plain = fallback.TryRemove(Key(id, variant, account), out _);
-        var lines = await Run(c => Args(id, variant, opts.YtDlpClients, plain, c), account);
+        var plain = fallback.TryRemove(Key(id, variant), out _);
+        var lines = await Run(Args(id, variant, opts.YtDlpClients, plain));
         if (lines.Length < 2) throw new ResolveException("yt-dlp returned no separate video and audio");
         var v = Formats.MediaUri(lines[0]);
         var a = Formats.MediaUri(lines[1]);
@@ -113,53 +107,21 @@ public sealed class Resolver(Options opts, Account? accountMode = null) : IResol
         return new Source(url, Formats.Mime(ext, variant is not (Variant.Audio or Variant.AudioLow)), ext, expires);
     }
 
-    internal static List<string> SearchArgs(string query, int limit, string? cookies = null)
+    internal static List<string> SearchArgs(string query, int limit)
     {
         var args = new List<string> { $"ytsearch{limit}:{query}", "--flat-playlist", "-J", "--no-warnings", "--quiet" };
-        if (cookies is not null) { args.Add("--cookies"); args.Add(cookies); }
         return args;
     }
 
-    async Task<SearchItem[]> RunSearch(string query, int limit, bool account)
+    async Task<SearchItem[]> RunSearch(string query, int limit)
     {
-        var text = await RunAccount(c => SearchArgs(query, limit, c), account);
+        var text = await RunText(SearchArgs(query, limit));
         try { return Formats.ParseSearch(text); }
         catch (System.Text.Json.JsonException) { throw new ResolveException("yt-dlp returned unreadable search results"); }
     }
 
-    async Task<string[]> Run(Func<string?, List<string>> args, bool account) =>
-        (await RunAccount(args, account)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-    /// <summary>
-    /// One yt-dlp run, with a temporary copy of the cookies for an account request (the configured
-    /// file stays untouched). A sign-in failure marks the account expired and repeats the run anonymously.
-    /// </summary>
-    async Task<string> RunAccount(Func<string?, List<string>> args, bool account)
-    {
-        if (!account || acct is null) return await RunText(args(null));
-        string copy;
-        try { copy = acct.Copy(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Console.WriteLine($"account: cookies file unreadable ({e.GetType().Name}); resolving anonymously");
-            return await RunText(args(null));
-        }
-        try
-        {
-            var output = await RunText(args(copy));
-            acct.Ok();
-            return output;
-        }
-        catch (ResolveException e) when (acct.Failed(e.Message))
-        {
-            Console.WriteLine("account: resolving anonymously after the sign-in failure");
-            return await RunText(args(null));
-        }
-        finally
-        {
-            try { File.Delete(copy); } catch { /* temp file */ }
-        }
-    }
+    async Task<string[]> Run(List<string> args) =>
+        (await RunText(args)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>Runs yt-dlp (at most 4 at once, 40 s each) and returns stdout.</summary>
     async Task<string> RunText(List<string> args)
