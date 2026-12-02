@@ -27,9 +27,15 @@ public class FormatsTests
         Assert.StartsWith("bestaudio[ext=m4a]", Formats.Format(Variant.Audio));
         Assert.Equal("bestaudio[ext=m4a][abr<=64]/worstaudio[ext=m4a]/worstaudio", Formats.Format(Variant.AudioLow));
         Assert.StartsWith("18", Formats.Format(Variant.Low));
-        Assert.Equal("bv*[vcodec^=avc1][height<=720][ext=mp4]+ba[ext=m4a]", Formats.Format(Variant.Hd));
-        Assert.Equal("bv*[vcodec^=avc1][height<=1080][ext=mp4]+ba[ext=m4a]", Formats.Format(Variant.Hd1080));
-        Assert.Equal("bv*[vcodec^=vp09][height<=2160]+ba[ext=m4a]", Formats.Format(Variant.Uhd));
+        Assert.Equal("bv*[vcodec^=avc1][height<=720][ext=mp4][protocol=https]+ba[ext=m4a][protocol=https]", Formats.Format(Variant.Hd));
+        Assert.Equal("bv*[vcodec^=avc1][height<=1080][ext=mp4][protocol=https]+ba[ext=m4a][protocol=https]", Formats.Format(Variant.Hd1080));
+        Assert.Equal("bv*[vcodec~='^vp0?9'][height<=2160][protocol=https]+ba[ext=m4a][protocol=https]", Formats.Format(Variant.Uhd));
+        // Every muxed tier needs separate m4a (AAC) audio and plain https (no HLS) for the ranged download.
+        foreach (var v in new[] { Variant.Hd, Variant.Hd1080, Variant.Uhd })
+        {
+            Assert.Contains("+ba[ext=m4a][protocol=https]", Formats.Format(v));
+            Assert.DoesNotContain("/", Formats.Format(v));
+        }
     }
 
     [Fact]
@@ -132,4 +138,74 @@ public class FormatsTests
     [InlineData("bytes=-500")]
     [InlineData("items=0-1")]
     public void Range_rejects_unsupported(string header) => Assert.Null(MediaClient.ParseRange(header));
+
+    [Theory]
+    [InlineData(Variant.Hd1080, "avc1.640028", "mp4a.40.2", null)]
+    [InlineData(Variant.Hd, "avc1.4D401F", "mp4a.40.5", null)]
+    [InlineData(Variant.Uhd, "vp09.00.40.08", "mp4a.40.2", null)]
+    [InlineData(Variant.Uhd, "vp9", "mp4a.40.2", null)]
+    [InlineData(Variant.Hd1080, "avc1.640028", "opus", "audio is opus, not AAC")]
+    [InlineData(Variant.Hd1080, "avc1.640028", "none", "audio is none, not AAC")]
+    [InlineData(Variant.Hd1080, "avc1.640028", "", "audio is missing, not AAC")]
+    [InlineData(Variant.Hd1080, "vp09.00.40.08", "mp4a.40.2", "video is vp09.00.40.08, not H.264")]
+    [InlineData(Variant.Hd, "av01.0.05M.08", "mp4a.40.2", "video is av01.0.05M.08, not H.264")]
+    [InlineData(Variant.Uhd, "vp09.00.40.08", "opus", "audio is opus, not AAC")]
+    public void PairProblem_requires_aac_and_h264_below_2160(Variant v, string vcodec, string acodec, string? expected) =>
+        Assert.Equal(expected, Formats.PairProblem(v, vcodec, acodec));
+
+    [Fact]
+    public void Format_unavailable_is_recognised()
+    {
+        Assert.True(Formats.IsFormatUnavailable("ERROR: [youtube] abc: Requested format is not available. Use --list-formats for a list of available formats"));
+        Assert.False(Formats.IsFormatUnavailable("ERROR: unable to download video data: HTTP Error 403: Forbidden"));
+    }
+
+    [Fact]
+    public void Chunks_cover_the_rest_of_the_file_exactly()
+    {
+        Assert.Equal([(4L, 7L), (8L, 9L)], Formats.Chunks(10, 4, 4));
+        Assert.Empty(Formats.Chunks(4, 4, 4));
+        var total = 23_416_665L;
+        var chunks = Formats.Chunks(total, MuxCache.Chunk, MuxCache.Chunk);
+        Assert.Equal(MuxCache.Chunk, chunks[0].Start);
+        Assert.Equal(total - 1, chunks[^1].End);
+        for (var i = 1; i < chunks.Count; i++) Assert.Equal(chunks[i - 1].End + 1, chunks[i].Start);
+        Assert.All(chunks, c => Assert.True(c.End - c.Start + 1 <= MuxCache.Chunk));
+    }
+
+    [Fact]
+    public void Cache_name_and_eviction()
+    {
+        Assert.Equal("aqz-KE-bpKQ.1080p.mp4", Formats.CacheName("aqz-KE-bpKQ", Variant.Hd1080));
+        var files = new List<(string, long)> { ("new", 50), ("mid", 40), ("old", 30), ("oldest", 20) };
+        Assert.Equal(["old", "oldest"], Formats.Evictable(files, 100, "new"));
+        // The file just built stays even when it alone is over the limit.
+        Assert.Equal(["new", "mid"], Formats.Evictable(files, 55, "oldest").Take(2).ToList());
+        Assert.DoesNotContain("oldest", Formats.Evictable(files, 10, "oldest"));
+        Assert.Empty(Formats.Evictable(files, 1000, "new"));
+    }
+
+    [Fact]
+    public void Muxed_args_print_codecs_and_ParsePair_reads_them()
+    {
+        var a = Resolver.Args("aqz-KE-bpKQ", Variant.Hd1080, "", false);
+        var i = a.IndexOf("urls");
+        Assert.Equal(["urls", "--print", "vcodec", "--print", "acodec"], a.Skip(i).Take(5));
+        var src = Resolver.ParsePair(["https://rr1.googlevideo.com/v?expire=1790000000", "https://rr1.googlevideo.com/a?expire=1790000100", "avc1.640028", "mp4a.40.2"]);
+        Assert.Equal("avc1.640028", src.VideoCodec);
+        Assert.Equal("mp4a.40.2", src.AudioCodec);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1790000000), src.Expires);
+        Assert.Throws<ResolveException>(() => Resolver.ParsePair(["https://example.com/v", "https://rr1.googlevideo.com/a"]));
+        Assert.Throws<ResolveException>(() => Resolver.ParsePair(["https://rr1.googlevideo.com/v"]));
+    }
+
+    [Fact]
+    public void Mux_args_copy_both_streams_into_a_faststart_mp4()
+    {
+        var a = MuxCache.MuxArgs("v", "a", "out").ToList();
+        Assert.Equal(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy"], a.Skip(a.IndexOf("-map")).Take(6));
+        Assert.Equal("+faststart", a[a.IndexOf("-movflags") + 1]);
+        Assert.DoesNotContain(a, x => x.Contains("frag", StringComparison.Ordinal));
+        Assert.Equal("out", a[^1]);
+    }
 }

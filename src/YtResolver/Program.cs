@@ -13,14 +13,15 @@ builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResol
 builder.Services.AddCors();
 builder.Services.AddSingleton(opts);
 builder.Services.AddSingleton<IResolver>(new Resolver(opts));
-builder.Services.AddSingleton(new Muxer(opts));
-builder.Services.AddSingleton(new MediaClient(new HttpClient(new SocketsHttpHandler
+var mediaHttp = new HttpClient(new SocketsHttpHandler
 {
     AutomaticDecompression = DecompressionMethods.None,
     PooledConnectionLifetime = TimeSpan.FromMinutes(10),
     ConnectTimeout = TimeSpan.FromSeconds(10),
 })
-{ Timeout = Timeout.InfiniteTimeSpan }));
+{ Timeout = Timeout.InfiniteTimeSpan };
+builder.Services.AddSingleton(new MediaClient(mediaHttp));
+builder.Services.AddSingleton(new MuxCache(opts, mediaHttp));
 
 var app = builder.Build();
 
@@ -85,44 +86,44 @@ app.MapGet("/search", (IResolver r, string? q, int? limit) => Guard(async () =>
     return Results.Json(await r.Search(q, n), ResolverJson.Default.SearchItemArray);
 }));
 
-app.MapMethods("/stream/{id}", ["GET", "HEAD"], async (HttpContext ctx, IResolver r, MediaClient media, Muxer mux, string id, string? kind, string? q) =>
+app.MapMethods("/stream/{id}", ["GET", "HEAD"], async (HttpContext ctx, IResolver r, MediaClient media, MuxCache cache, string id, string? kind, string? q) =>
 {
     if (!Formats.IsVideoId(id)) { await Err(400, "invalid id").ExecuteAsync(ctx); return; }
     var variant = Formats.Select(kind ?? "audio", q);
     if (variant is null) { await Err(400, "kind must be audio or video, q must be low, 720, 1080 or 2160").ExecuteAsync(ctx); return; }
     try
     {
-        // Muxed tiers fall back one tier at a time: 2160 -> 1080 -> 720 -> low.
+        // Muxed tiers are complete MP4 files (Content-Length, Range, moov first), built once and cached.
+        // One that cannot be built falls back one tier at a time: 2160 -> 1080 -> 720 -> low.
         while (Formats.IsMuxed(variant.Value))
         {
-            if (HttpMethods.IsHead(ctx.Request.Method)) { ctx.Response.StatusCode = 200; ctx.Response.ContentType = "video/mp4"; return; }
-            if (await StreamMuxed(ctx, r, mux, id, variant.Value)) return;
-            var lower = Formats.Lower(variant.Value)!.Value;
-            Console.WriteLine($"{Formats.Label(variant.Value)} unavailable for {id}, falling back to {Formats.Label(lower)}");
-            variant = lower;
+            string path;
+            try { path = await cache.Get(r, id, variant.Value); }
+            catch (ResolveException e)
+            {
+                var lower = Formats.Lower(variant.Value)!.Value;
+                Console.WriteLine($"{Formats.Label(variant.Value)} unavailable for {id} ({e.Message}), falling back to {Formats.Label(lower)}");
+                variant = lower;
+                continue;
+            }
+            if (ctx.RequestAborted.IsCancellationRequested) return;
+            ctx.Response.Headers.CacheControl = "private, max-age=3600";
+            await TypedResults.PhysicalFile(path, "video/mp4", enableRangeProcessing: true).ExecuteAsync(ctx);
+            return;
         }
         await media.Proxy(ctx, r, id, variant.Value);
     }
-    catch (ResolveException e) when (!ctx.Response.HasStarted) { await Err(502, e.Message).ExecuteAsync(ctx); }
+    catch (ResolveException e) when (!ctx.Response.HasStarted)
+    {
+        // No tier has H.264 + AAC with sound (format 18 is the last one tried): say so instead of a bare 502.
+        if (kind == "video" && Formats.IsFormatUnavailable(e.Message))
+            await Err(422, "this video has no version with H.264 video and AAC audio").ExecuteAsync(ctx);
+        else
+            await Err(502, e.Message).ExecuteAsync(ctx);
+    }
     catch (HttpRequestException e) when (!ctx.Response.HasStarted) { await Err(502, "media host unreachable: " + e.Message).ExecuteAsync(ctx); }
     catch (Exception) when (ctx.RequestAborted.IsCancellationRequested) { /* the player moved on */ }
 });
-
-// One re-resolve if ffmpeg got nothing (expired or refused URL). False: caller falls back one tier.
-static async Task<bool> StreamMuxed(HttpContext ctx, IResolver r, Muxer mux, string id, Variant variant)
-{
-    for (var attempt = 0; attempt < 2; attempt++)
-    {
-        try
-        {
-            var src = await r.ResolveHd(id, variant);
-            if (await mux.Stream(ctx, src)) return true;
-        }
-        catch (ResolveException e) { Console.WriteLine($"{Formats.Label(variant)} resolve failed for {id}: {e.Message}"); }
-        r.Forget(id, variant);
-    }
-    return false;
-}
 
 app.MapFallback(() => Err(404, "not found"));
 
