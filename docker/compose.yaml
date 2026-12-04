@@ -17,3 +17,5 @@ services:
       YTR_TOKEN: ${YTR_TOKEN:-}
       # yt-dlp YouTube clients; "none" lets yt-dlp choose.
       YTR_YTDLP_CLIENTS: ${YTR_YTDLP_CLIENTS:-default,-tv_samsung,-tv,-tv_simply}
+      # Size limit (MB) of the cache of muxed 720p/1080p/2160p videos (in /tmp/yt-resolver by default).
+      YTR_CACHE_MB: ${YTR_CACHE_MB:-2048}

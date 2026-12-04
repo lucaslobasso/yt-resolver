@@ -5,8 +5,8 @@ namespace YtResolver;
 
 public sealed record Source(string Url, string Mime, string Ext, DateTimeOffset Expires);
 
-/// <summary>Separate video and audio URLs, muxed by ffmpeg.</summary>
-public sealed record HdSource(string VideoUrl, string AudioUrl, DateTimeOffset Expires);
+/// <summary>Separate video and audio URLs (muxed by ffmpeg) and their codecs as yt-dlp names them.</summary>
+public sealed record HdSource(string VideoUrl, string AudioUrl, DateTimeOffset Expires, string VideoCodec = "", string AudioCodec = "");
 
 /// <summary>Thrown when yt-dlp could not find anything playable or searchable.</summary>
 public sealed class ResolveException(string message) : Exception(message);
@@ -72,7 +72,8 @@ public sealed class Resolver(Options opts) : IResolver
         // 2026-11-20); the mweb client still has it and its URLs download from any HTTP client.
         if (!plainDefaults && clients.Length > 0 && variant == Variant.Low) clients += ",mweb";
         if (!plainDefaults && clients.Length > 0) { args.Add("--extractor-args"); args.Add("youtube:player_client=" + clients); }
-        if (Formats.IsMuxed(variant)) args.AddRange(["--print", "urls"]);
+        // Muxed: the video URL, the audio URL, then both codecs (checked before anything is downloaded).
+        if (Formats.IsMuxed(variant)) args.AddRange(["--print", "urls", "--print", "vcodec", "--print", "acodec"]);
         else args.AddRange(["--print", "url", "--print", "ext"]);
         var host = variant is Variant.Audio or Variant.AudioLow ? "https://music.youtube.com/watch?v=" : "https://www.youtube.com/watch?v=";
         args.AddRange(["--", host + id]);
@@ -90,14 +91,19 @@ public sealed class Resolver(Options opts) : IResolver
     async Task<HdSource> RunPair(string id, Variant variant)
     {
         var plain = fallback.TryRemove(Key(id, variant), out _);
-        var lines = await Run(Args(id, variant, opts.YtDlpClients, plain));
+        return ParsePair(await Run(Args(id, variant, opts.YtDlpClients, plain)));
+    }
+
+    /// <summary>Reads the muxed print: video URL, audio URL, vcodec, acodec.</summary>
+    internal static HdSource ParsePair(string[] lines)
+    {
         if (lines.Length < 2) throw new ResolveException("yt-dlp returned no separate video and audio");
         var v = Formats.MediaUri(lines[0]);
         var a = Formats.MediaUri(lines[1]);
         if (v is null || a is null) throw new ResolveException("yt-dlp returned an unexpected URL");
         var fallbackExpiry = DateTimeOffset.UtcNow.AddHours(5);
         var exp = new[] { Formats.ParseExpire(v) ?? fallbackExpiry, Formats.ParseExpire(a) ?? fallbackExpiry }.Min();
-        return new HdSource(lines[0], lines[1], exp);
+        return new HdSource(lines[0], lines[1], exp, lines.Length > 2 ? lines[2] : "", lines.Length > 3 ? lines[3] : "");
     }
 
     internal static Source ToSource(string url, string ext, Variant variant)

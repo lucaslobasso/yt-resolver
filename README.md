@@ -9,7 +9,7 @@ A small LAN service that turns YouTube video ids into playable streams with [yt-
 ```
  Terminal (TV / web) ─┐
  Tube ────────────────┼──>  yt-resolver  ──>  yt-dlp ──> stream URLs (googlevideo)
- any HTTP client ─────┘     (port 7340)  ──>  ffmpeg (720p mux)
+ any HTTP client ─────┘     (port 7340)  ──>  ffmpeg (720p/1080p/2160p mux into cached files)
 ```
 
 The apps never talk to YouTube. The service asks yt-dlp for the stream URL, caches it until 10 minutes before it expires, and streams the bytes itself: no CORS trouble on the TV, Range requests for seeking always work, and an expired URL is renewed transparently.
@@ -27,18 +27,19 @@ All responses are JSON (camelCase) unless noted. Ids are 11-character YouTube vi
 | `GET\|HEAD /stream/{id}?kind=audio` | Audio, with Range support (answers 206). |
 | `GET\|HEAD /stream/{id}?kind=audio&q=low` | Low-bitrate audio (about 48 kbps AAC), same Range support. Cached separately from the default. |
 | `GET\|HEAD /stream/{id}?kind=video&q=low` | Progressive mp4 (360p, avc1 + aac), with Range support. |
-| `GET\|HEAD /stream/{id}?kind=video&q=1080` | 1080p avc1 + m4a, muxed like 720. Falls back to 720, then low. |
-| `GET\|HEAD /stream/{id}?kind=video&q=2160` | Up to 2160p VP9 (copied, no transcode) + m4a AAC in a fragmented mp4, muxed like 720. Needs a TV or browser with VP9 in MP4 support. Falls back to 1080, 720, then low. |
-| `GET\|HEAD /stream/{id}?kind=video&q=720` | Default for video. 720p avc1 + m4a muxed live by ffmpeg into a fragmented mp4: status 200, no `Content-Length`, no Range (a Range header is ignored). `HEAD` answers 200 with `Content-Type: video/mp4` only. If 720p cannot be resolved, it serves the low stream instead. Valid `q` for video: `low`, `720`, `1080`, `2160`. |
+| `GET\|HEAD /stream/{id}?kind=video&q=720` | Default for video. Up to 720p H.264 (avc1) + AAC (m4a). The two DASH files are downloaded (parallel 4 MB ranges) and copied by ffmpeg into one complete mp4 with the `moov` box first (faststart), cached on disk, then served as a file: `Content-Length`, Range (206), a real duration. The first request waits for the build (a 2 minute 1080p trailer: about 3 s; an 11 minute 1080p60 recap: about 12 to 18 s); later ones are instant. Valid `q` for video: `low`, `720`, `1080`, `2160`. |
+| `GET\|HEAD /stream/{id}?kind=video&q=1080` | 1080p H.264 + AAC, built like 720. Falls back to 720, then low. |
+| `GET\|HEAD /stream/{id}?kind=video&q=2160` | Up to 2160p VP9 (copied, no transcode) + AAC, built like 720. Needs a TV or browser with VP9 in MP4 support (not Tizen 5.0). Falls back to 1080, 720, then low. |
 
-Errors: `400` bad id or parameter, `401` token missing or wrong, `502` YouTube or yt-dlp failed. Body `{ "error": "..." }`.
+Errors: `400` bad id or parameter, `401` token missing or wrong, `422` (video only) no tier has H.264 video with AAC audio, `502` YouTube or yt-dlp failed. Body `{ "error": "..." }`.
 
 Behaviour worth knowing:
 
 - Stream requests are proxied in chunks of at most 4 MB; an open-ended `bytes=N-` gets 4 MB and the player asks for the rest.
 - A 403, 404 or 410 from the media host triggers one re-resolve (using yt-dlp's plain client defaults).
 - At most 4 yt-dlp runs at once, each with a 40 second timeout. Only `https://*.googlevideo.com` URLs are accepted from yt-dlp.
-- Closing the connection during a 720p stream kills ffmpeg.
+- Every muxed tier needs H.264 video (2160: VP9) and AAC audio, both over plain https (no HLS); the codecs yt-dlp reports are checked before anything is downloaded, and ffmpeg maps the audio as required, so a muxed file never lacks sound. A tier that does not qualify falls back one tier (logged).
+- Concurrent requests for the same video and tier share one build. Built files live in `YTR_CACHE_DIR` up to `YTR_CACHE_MB` (least recently used out first); leaving the player does not cancel a build.
 
 ## Run
 
@@ -79,7 +80,9 @@ Environment variables:
 |---|---|---|
 | `YTR_PORT` | `7340` | Port to listen on (all interfaces). |
 | `YTR_YTDLP` | `yt-dlp` | yt-dlp command or path. |
-| `YTR_FFMPEG` | `ffmpeg` | ffmpeg command or path (720p only). |
+| `YTR_FFMPEG` | `ffmpeg` | ffmpeg command or path (720p, 1080p, 2160p). |
+| `YTR_CACHE_DIR` | temp dir + `/yt-resolver` | Where muxed videos are built and cached. |
+| `YTR_CACHE_MB` | `2048` | Size limit of that cache (100 or more). |
 | `YTR_YTDLP_CLIENTS` | `default,-tv_samsung,-tv,-tv_simply` | yt-dlp's YouTube clients (`player_client`); `none` lets yt-dlp choose. The TV clients are left out because their URLs have been refused to anything but yt-dlp's own downloader. |
 | `YTR_TOKEN` | (none) | When set, every route except `/health` needs the header `X-Resolver-Token: <value>`. |
 | `YTR_UPDATE_YTDLP` | `1` in Docker | `1` updates yt-dlp when the container starts; `0` keeps the version in the image. |
@@ -87,7 +90,7 @@ Environment variables:
 ## How apps use it
 
 - **Tube** (formerly Station): set its resolver address (`TUBE_RESOLVER_URL`) to `http://<host>:7340` and play `/stream/{id}?kind=audio` in an `<audio>` element. Audio is always anonymous. Calling `/resolve/{id}?kind=audio` ahead of time warms the cache for instant starts.
-- **Terminal**: search a trailer with `/search?q=<title> trailer`, then play `/stream/{id}?kind=video` in a `<video>` element (720p; use `q=low` on TVs that struggle, where seeking also works).
+- **Terminal**: search a trailer with `/search?q=<title> trailer`, then play `/stream/{id}?kind=video` in a `<video>` element (720p by default, `q=1080` on Tizen; every video tier supports Range and seeking).
 - Any client behind a token sends `X-Resolver-Token` on every request.
 
 ## Troubleshooting
@@ -97,6 +100,7 @@ Environment variables:
 | `/info` shows `"ytdlp": null` | Install yt-dlp or set `YTR_YTDLP`. |
 | Streams stopped working after working before | Update yt-dlp (`docker restart yt-resolver`, or `winget upgrade yt-dlp.yt-dlp`). |
 | 720p always plays the low stream | ffmpeg is missing or failing; check the log and `YTR_FFMPEG`. |
+| A video takes a while to start the first time | Normal: the muxed tiers are downloaded and built in full before the first byte (the log prints `built 1080p for <id>: N MB in T s`). |
 | The first request takes a few seconds | Normal: yt-dlp resolves it. Later ones come from the cache. |
 
 ## Development
@@ -109,7 +113,7 @@ dotnet publish src/YtResolver -c Release -r win-x64     # Native AOT
 
 ## Layout
 
-- `src/YtResolver/`: .NET 11 Native AOT minimal API. `Resolver.cs` (yt-dlp), `MediaClient.cs` (Range proxy), `Muxer.cs` (ffmpeg mux, 720/1080/2160), `Formats.cs` (pure logic), `TtlCache.cs`, `Options.cs`, `Models.cs`, `Program.cs`.
+- `src/YtResolver/`: .NET 11 Native AOT minimal API. `Resolver.cs` (yt-dlp), `MediaClient.cs` (Range proxy), `MuxCache.cs` (ranged download + ffmpeg mux into cached files, 720/1080/2160), `Formats.cs` (pure logic), `TtlCache.cs`, `Options.cs`, `Models.cs`, `Program.cs`.
 - `tests/YtResolver.Tests/`: xunit tests for the pure logic.
 - `docker/`: `Dockerfile`, `entrypoint.sh`, `compose.yaml`.
 

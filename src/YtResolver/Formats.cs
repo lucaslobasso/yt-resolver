@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace YtResolver;
 
-/// <summary>What a request asks for. Audio, AudioLow and Low are single progressive URLs; Hd (720p), Hd1080 and Uhd (2160p) are a video and an audio URL muxed by ffmpeg.</summary>
+/// <summary>What a request asks for. Audio, AudioLow and Low are single progressive URLs; Hd (720p), Hd1080 and Uhd (2160p) are a video and an audio file muxed by ffmpeg into a cached MP4.</summary>
 public enum Variant { Audio, Low, Hd, AudioLow, Hd1080, Uhd }
 
 /// <summary>Pure logic: format selection, URL checks, search parsing. Kept free of I/O so tests need no yt-dlp.</summary>
@@ -16,13 +16,17 @@ public static partial class Formats
     internal const string AudioLowFormat = "bestaudio[ext=m4a][abr<=64]/worstaudio[ext=m4a]/worstaudio";
     // Format 18: 360p progressive MP4 (avc1 + aac), one URL, plays on every TV. Fallback keeps other muxed mp4s.
     internal const string LowFormat = "18/best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=480]";
-    // Two URLs: best avc1 mp4 up to 720p, and m4a audio. ffmpeg muxes them.
-    internal const string HdFormat = "bv*[vcodec^=avc1][height<=720][ext=mp4]+ba[ext=m4a]";
+    // The muxed tiers download two DASH files (video, m4a audio) by HTTP Range and mux them into one
+    // complete MP4 (moov first). Only plain https formats, never HLS (m3u8), so the ranged download works.
+    // 720p: H.264 (avc1) + AAC (m4a), what every TV plays, including Tizen 5.0.
+    internal const string HdFormat = "bv*[vcodec^=avc1][height<=720][ext=mp4][protocol=https]+ba[ext=m4a][protocol=https]";
 
     // 1080p: avc1 tops out at 1080p on YouTube, so this stays H.264 + AAC like the 720p tier.
-    internal const string Hd1080Format = "bv*[vcodec^=avc1][height<=1080][ext=mp4]+ba[ext=m4a]";
-    // 2160p: only VP9 (vp09) or AV1 exist above 1080p; VP9 is copied from its webm into mp4 with AAC audio.
-    internal const string UhdFormat = "bv*[vcodec^=vp09][height<=2160]+ba[ext=m4a]";
+    internal const string Hd1080Format = "bv*[vcodec^=avc1][height<=1080][ext=mp4][protocol=https]+ba[ext=m4a][protocol=https]";
+    // 2160p: only VP9 or AV1 exist above 1080p; VP9 is copied from its webm into mp4 with AAC audio.
+    // yt-dlp names the https (webm) VP9 "vp9" and the HLS one "vp09.*", hence the regex.
+    // Not for Tizen 5.0 (Terminal asks for 1080 there).
+    internal const string UhdFormat = "bv*[vcodec~='^vp0?9'][height<=2160][protocol=https]+ba[ext=m4a][protocol=https]";
 
     [GeneratedRegex("^[A-Za-z0-9_-]{11}$")]
     private static partial Regex VideoRe();
@@ -50,6 +54,55 @@ public static partial class Formats
     internal static Variant? Lower(Variant v) => v switch { Variant.Uhd => Variant.Hd1080, Variant.Hd1080 => Variant.Hd, Variant.Hd => Variant.Low, _ => null };
 
     internal static string Label(Variant v) => v switch { Variant.Uhd => "2160p", Variant.Hd1080 => "1080p", Variant.Hd => "720p", _ => v.ToString() };
+
+    /// <summary>H.264 video, as yt-dlp names it (avc1.*).</summary>
+    internal static bool IsH264(string? vcodec) => vcodec is not null && vcodec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>AAC audio, as yt-dlp names it (mp4a.*).</summary>
+    internal static bool IsAac(string? acodec) => acodec is not null && acodec.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Why the picked pair cannot be served for this tier, or null when it can. Every tier needs AAC audio
+    /// (Tizen 5.0 does not play Opus); the 720p and 1080p tiers also need H.264 video.
+    /// </summary>
+    internal static string? PairProblem(Variant v, string? vcodec, string? acodec)
+    {
+        if (!IsAac(acodec)) return $"audio is {(string.IsNullOrEmpty(acodec) ? "missing" : acodec)}, not AAC";
+        if (v is Variant.Hd or Variant.Hd1080 && !IsH264(vcodec)) return $"video is {(string.IsNullOrEmpty(vcodec) ? "missing" : vcodec)}, not H.264";
+        return null;
+    }
+
+    /// <summary>yt-dlp's answer when no format matches the selector (the video has no such stream).</summary>
+    internal static bool IsFormatUnavailable(string message) =>
+        message.Contains("Requested format is not available", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The byte ranges (inclusive) a file of <paramref name="total"/> bytes is fetched in, after the first chunk.</summary>
+    internal static List<(long Start, long End)> Chunks(long total, long first, long size)
+    {
+        var list = new List<(long, long)>();
+        for (var start = first; start < total; start += size) list.Add((start, Math.Min(start + size, total) - 1));
+        return list;
+    }
+
+    /// <summary>The cache file name of a muxed tier (the id is already validated, so it is a safe file name).</summary>
+    internal static string CacheName(string id, Variant v) => $"{id}.{Label(v)}.mp4";
+
+    /// <summary>
+    /// Cache files to delete so the rest fits in <paramref name="maxBytes"/>. <paramref name="newestFirst"/> is
+    /// ordered by last use; older files go first, and <paramref name="keep"/> (the file just built) always stays.
+    /// </summary>
+    internal static List<string> Evictable(IReadOnlyList<(string Path, long Length)> newestFirst, long maxBytes, string keep)
+    {
+        var drop = new List<string>();
+        long sum = newestFirst.Where(f => f.Path == keep).Sum(f => f.Length);
+        foreach (var (path, length) in newestFirst)
+        {
+            if (path == keep) continue;
+            if (sum + length <= maxBytes) sum += length;
+            else drop.Add(path);
+        }
+        return drop;
+    }
 
     /// <summary>The proxy only ever fetches from YouTube's media hosts.</summary>
     internal static bool IsYouTubeMedia(string host) =>
