@@ -64,16 +64,19 @@ $ curl -r 0-99 -o /dev/null -w "%{http_code} %{content_type}
 
 ### Docker (recommended)
 
-The image carries yt-dlp (updated on every start), Deno (which yt-dlp uses for YouTube's player checks) and ffmpeg. It runs as a non-root user, has a health check on `/health`, and builds for `linux/amd64` and `linux/arm64`.
+A prebuilt image is published to the GitHub Container Registry as `ghcr.io/lucaslobasso/yt-resolver` (`latest` follows `main`, version tags follow releases; linux/amd64). It carries yt-dlp (updated on every start), Deno (which yt-dlp uses for YouTube's player checks) and ffmpeg, runs as a non-root user and has a health check on `/health`.
 
 ```
-docker compose -f docker/compose.yaml up -d --build
+docker run -d --name yt-resolver --restart unless-stopped -p 7340:7340 ghcr.io/lucaslobasso/yt-resolver:latest
 ```
+
+Or with Compose:
 
 ```yaml
 services:
   yt-resolver:
-    build: { context: .., dockerfile: docker/Dockerfile }
+    image: ghcr.io/lucaslobasso/yt-resolver:latest
+    container_name: yt-resolver
     restart: unless-stopped
     ports: ["7340:7340"]
     environment:
@@ -81,7 +84,13 @@ services:
       # YTR_TOKEN: change-me
 ```
 
-When playback breaks after a YouTube change, `docker restart yt-resolver` updates yt-dlp.
+When playback breaks after a YouTube change, `docker restart yt-resolver` updates yt-dlp. For a new image: `docker compose pull && docker compose up -d`.
+
+**Build the image yourself** (any architecture, `linux/amd64` and `linux/arm64` both work), from a clone of this repo:
+
+```
+docker compose -f docker/compose.yaml up -d --build
+```
 
 ### From source
 
