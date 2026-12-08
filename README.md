@@ -1,6 +1,6 @@
 # yt-resolver
 
-A small LAN service that turns YouTube video ids into playable streams with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and proxies them. One instance serves several apps: the [Terminal](https://github.com/lucaslobasso/terminal) media player (trailers and recaps on Samsung Tizen TVs) and the [Tube](https://github.com/lucaslobasso/station) music player (formerly Station).
+A small LAN service that turns YouTube video ids into playable streams with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and proxies them. One instance serves several apps: the [Terminal](https://github.com/lucaslobasso/terminal) media player (trailers and recaps on Samsung Tizen TVs) and the [Tube](https://github.com/lucaslobasso/tube) music player (formerly Station).
 
 > Unofficial. yt-resolver uses yt-dlp, is for personal use, is not affiliated with Google or YouTube, and can break when YouTube changes things (updating yt-dlp usually fixes it).
 
@@ -40,6 +40,25 @@ Behaviour worth knowing:
 - At most 4 yt-dlp runs at once, each with a 40 second timeout. Only `https://*.googlevideo.com` URLs are accepted from yt-dlp.
 - Every muxed tier needs H.264 video (2160: VP9) and AAC audio, both over plain https (no HLS); the codecs yt-dlp reports are checked before anything is downloaded, and ffmpeg maps the audio as required, so a muxed file never lacks sound. A tier that does not qualify falls back one tier (logged).
 - Concurrent requests for the same video and tier share one build. Built files live in `YTR_CACHE_DIR` up to `YTR_CACHE_MB` (least recently used out first); leaving the player does not cancel a build.
+
+## Try it
+
+With the container running (add `-H "X-Resolver-Token: <token>"` if you set `YTR_TOKEN`):
+
+```
+$ curl http://localhost:7340/info
+{"name":"yt-resolver","version":"0.4.0","ytdlp":"2026.12.06"}
+
+$ curl "http://localhost:7340/search?q=nujabes+luv+sic&limit=2"
+[{"id":"Y4HWvsGs0rY","title":"Nujabes - Luv(sic) feat.Shing02 [Official Audio]","channel":"Nujabes","durationSec":281},
+ {"id":"Fwv2gnCFDOc","title":"Nujabes - Luv(sic.) pt3 (feat. Shing02) [Official Audio]","channel":"Nujabes","durationSec":337}]
+
+$ curl -r 0-99 -o /dev/null -w "%{http_code} %{content_type}
+" "http://localhost:7340/stream/Y4HWvsGs0rY?kind=audio"
+206 audio/mp4
+```
+
+(Run it from the same machine, or replace `localhost` with the server's address. In the Docker compose file the port is published; remove the `ports` entry if only other containers should reach it.)
 
 ## Run
 
