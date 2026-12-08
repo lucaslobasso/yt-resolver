@@ -1,11 +1,12 @@
-# yt-resolver. Start with:  docker compose -f docker/compose.yaml up -d --build
+# yt-resolver. Prebuilt image:  docker compose -f docker/compose.yaml pull && docker compose -f docker/compose.yaml up -d
+# Build from source instead:     docker compose -f docker/compose.yaml up -d --build
 # Then call http://<this machine>:7340/info from the apps (Terminal, Tube).
 services:
   yt-resolver:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: yt-resolver:local
+    image: ghcr.io/lucaslobasso/yt-resolver:latest
     container_name: yt-resolver
     restart: unless-stopped
     ports:

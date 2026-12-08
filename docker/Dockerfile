@@ -26,6 +26,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip ca-certif
 # Python slim (Debian bookworm): yt-dlp runs as a Python package (no per-call unpacking like the
 # standalone build), and the image already has the OpenSSL and CA certificates the service needs.
 FROM python:3.13-slim-bookworm
+LABEL org.opencontainers.image.source="https://github.com/lucaslobasso/yt-resolver"
+LABEL org.opencontainers.image.description="yt-resolver: YouTube resolve and stream sidecar (yt-dlp + ffmpeg) for Terminal and Tube"
+LABEL org.opencontainers.image.licenses="MIT"
 ARG YTDLP_VERSION=2026.10.26
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 1000 ytr \
